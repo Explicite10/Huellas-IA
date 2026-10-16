@@ -19,6 +19,22 @@ En el **celular** la cámara solo funciona con HTTPS:
 
 Pruebas: `.venv/bin/pytest -q`
 
+### En un servidor (Docker)
+
+El contenedor escucha en el puerto **8000** (HTTP). La cámara del navegador exige HTTPS, así que va detrás de
+un proxy con certificado: el tuyo (nginx, Traefik, balanceador) o el Caddy incluido.
+
+```bash
+cp .env.example .env                       # ajusta HUELLAS_URL_PUBLICA y, si usas Caddy, DOMINIO
+docker compose up -d --build               # http://<servidor>:8000, para tu propio proxy HTTPS
+docker compose --profile https up -d --build   # o: Caddy con certificado automático en 80/443
+docker compose exec huellas python scripts/proyectos.py crear "Créditos" \
+    --webhook https://api.creditos.com/webhooks/huellas --dominios creditos.com
+```
+
+La configuración de proyectos vive en el volumen `huellas-config` (`/config/proyectos.json`); no hay huellas que
+respaldar. Corre un solo contenedor: las sesiones están en memoria.
+
 ## Cómo funciona
 
 **Navegador (tiempo real, `app/static/app.js`)**

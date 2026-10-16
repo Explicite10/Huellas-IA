@@ -53,7 +53,9 @@ def segmentar(bgr: np.ndarray, ancho_dedo: float) -> np.ndarray:
     area_prior = prior.sum()
 
     ycrcb = cv2.cvtColor(cv2.GaussianBlur(bgr, (0, 0), 3), cv2.COLOR_BGR2YCrCb)
-    piel = cv2.inRange(ycrcb, (20, 128, 65), (255, 185, 140)) > 0
+    # Sin tope de rojo (Cr): la yema con luz cálida o con sangre al presionar pasa de Cr 185, y ese tope
+    # recortaba el centro del dedo. El recorte ya viene ubicado por los landmarks; el fondo no suele ser tan rojo.
+    piel = cv2.inRange(ycrcb, (20, 128, 65), (255, 255, 140)) > 0
     candidata = prior & piel
     if candidata.sum() < 0.4 * area_prior:
         # Iluminación rara (linterna, luz fría): el dedo suele ser lo más claro del recorte.

@@ -6,3 +6,4 @@ certs/
 .DS_Store
 config/
 ejemplos/datos_proyecto/
+.env

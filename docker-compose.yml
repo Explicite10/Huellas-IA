@@ -1,0 +1,37 @@
+# Servicio de huellas en un servidor.
+#   docker compose up -d --build                    -> http://<servidor>:8000 (detrás de tu propio proxy HTTPS)
+#   DOMINIO=huellas.tuempresa.com docker compose --profile https up -d --build
+#                                                   -> https://huellas.tuempresa.com (Caddy saca el certificado solo)
+# La cámara del navegador solo funciona con HTTPS, así que en producción siempre va detrás de uno.
+services:
+  huellas:
+    build: .
+    image: huellas-api:latest
+    restart: unless-stopped
+    ports:
+      - "${PUERTO:-8000}:8000"
+    environment:
+      HUELLAS_URL_PUBLICA: ${HUELLAS_URL_PUBLICA:-}
+      HUELLAS_DEMO: ${HUELLAS_DEMO:-0}
+      HUELLAS_CALIDAD_MINIMA: ${HUELLAS_CALIDAD_MINIMA:-65}
+      HUELLAS_MAX_INTENTOS: ${HUELLAS_MAX_INTENTOS:-6}
+      HUELLAS_SESION_MINUTOS: ${HUELLAS_SESION_MINUTOS:-30}
+    volumes:
+      - huellas-config:/config
+
+  # Opcional: HTTPS automático con Let's Encrypt (requiere que DOMINIO apunte a este servidor y puertos 80/443 libres).
+  caddy:
+    image: caddy:2.10
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on: [huellas]
+    ports:
+      - "80:80"
+      - "443:443"
+    command: caddy reverse-proxy --from ${DOMINIO:-localhost} --to huellas:8000
+    volumes:
+      - caddy-data:/data
+
+volumes:
+  huellas-config:
+  caddy-data:
