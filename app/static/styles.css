@@ -384,3 +384,39 @@ body.ambas .nota-ambas { display: block; }
   stroke-dasharray: 6 6; animation: flecha-corre 1s linear infinite; }
 @keyframes flecha-corre { to { stroke-dashoffset: -12; } }
 @media (prefers-reduced-motion: reduce) { .ilus-manos * { animation: none !important; } }
+
+/* --- Carga del detector --- */
+.modal-carga .modal-caja { text-align: center; padding: 28px 24px 24px; width: min(380px, 100%); }
+.modal-carga h2 { font-size: 1.2rem; margin: 14px 0 4px; }
+.carga-etapa { margin: 0; color: var(--tenue); font-size: .95rem; min-height: 1.4em; }
+.carga-barra { position: relative; height: 8px; margin: 16px 0 6px; border-radius: 999px; background: var(--borde); overflow: hidden; }
+.carga-barra i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: inherit; background: var(--acento); transition: width .25s ease; }
+.carga-barra.indeterminada i { width: 38% !important; animation: barra-va 1.3s ease-in-out infinite; }
+@keyframes barra-va { from { left: -38%; } to { left: 100%; } }
+.carga-porcentaje { margin: 0; min-height: 1.2em; font-size: .82rem; color: var(--tenue); font-variant-numeric: tabular-nums; }
+.carga-lento { margin: 10px 0 0; padding: 8px 10px; border-radius: 10px; font-size: .88rem;
+  background: color-mix(in srgb, var(--medio) 14%, transparent); color: var(--texto); }
+#cargaReintentar { margin-top: 14px; width: 100%; }
+.modal-carga.con-error .carga-barra { display: none; }
+.modal-carga.con-error .trazos path { stroke: var(--mal); animation: none; stroke-dashoffset: 0; }
+.modal-carga.con-error .escaner, .modal-carga.con-error .halo { display: none; }
+
+.huella-carga { width: 112px; height: 112px; display: block; margin: 0 auto; }
+.huella-carga .halo { fill: color-mix(in srgb, var(--acento) 10%, transparent); stroke: none;
+  transform-box: fill-box; transform-origin: center; animation: halo-late 2s ease-in-out infinite; }
+@keyframes halo-late { 50% { transform: scale(.9); opacity: .6; } }
+.huella-carga .trazos path { fill: none; stroke: var(--acento); stroke-width: 4; stroke-linecap: round;
+  stroke-dasharray: 120; stroke-dashoffset: 120; animation: trazo-dibuja 2.4s ease-in-out infinite; }
+.huella-carga .trazos path:nth-child(2) { animation-delay: .15s; }
+.huella-carga .trazos path:nth-child(3) { animation-delay: .3s; }
+.huella-carga .trazos path:nth-child(4) { animation-delay: .45s; }
+.huella-carga .trazos path:nth-child(5) { animation-delay: .6s; }
+.huella-carga .trazos path:nth-child(6) { animation-delay: .75s; }
+@keyframes trazo-dibuja { 0% { stroke-dashoffset: 120; } 45%, 70% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -120; } }
+.huella-carga .escaner { fill: #3ddc84; opacity: .85; filter: drop-shadow(0 0 4px #3ddc84);
+  animation: escanea 2s ease-in-out infinite alternate; }
+@keyframes escanea { from { transform: translateY(0); } to { transform: translateY(76px); } }
+@media (prefers-reduced-motion: reduce) {
+  .huella-carga *, .carga-barra i { animation: none !important; }
+  .huella-carga .trazos path { stroke-dashoffset: 0; }
+}

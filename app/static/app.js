@@ -720,10 +720,36 @@ function bucle() {
   requestAnimationFrame(bucle);
 }
 
-async function cargarModelo() {
-  const fileset = await FilesetResolver.forVisionTasks("/static/vendor/wasm");
+const RUTA_MODELO = "/static/vendor/hand_landmarker.task";
+
+/** Descarga el modelo leyendo por partes para mostrar el avance real (en equipos lentos tarda). */
+async function descargarModelo(alAvanzar) {
+  const r = await fetch(RUTA_MODELO);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const total = +r.headers.get("content-length") || 0;
+  if (!r.body || !total) return new Uint8Array(await r.arrayBuffer());
+  const datos = new Uint8Array(total);
+  const lector = r.body.getReader();
+  let recibidos = 0;
+  for (;;) {
+    const { done, value } = await lector.read();
+    if (done) break;
+    datos.set(value, recibidos);
+    recibidos += value.length;
+    alAvanzar(recibidos / total);
+  }
+  return datos;
+}
+
+async function cargarModelo(alEtapa = () => {}) {
+  alEtapa("descarga", 0);
+  const [fileset, modelo] = await Promise.all([
+    FilesetResolver.forVisionTasks("/static/vendor/wasm"),
+    descargarModelo((p) => alEtapa("descarga", p)),
+  ]);
+  alEtapa("prepara");
   const opciones = (delegate) => ({
-    baseOptions: { modelAssetPath: "/static/vendor/hand_landmarker.task", delegate },
+    baseOptions: { modelAssetBuffer: modelo, delegate },
     runningMode: "VIDEO", numHands: 1,
     minHandDetectionConfidence: 0.5,
     // Valores bajos para no perder el seguimiento cuando la mano está muy cerca y la palma sale del cuadro.
@@ -732,8 +758,50 @@ async function cargarModelo() {
   try {
     return await HandLandmarker.createFromOptions(fileset, opciones("GPU"));
   } catch {
+    alEtapa("compatible"); // sin GPU: modo más lento pero funciona en todos los equipos
     return HandLandmarker.createFromOptions(fileset, opciones("CPU"));
   }
+}
+
+// ---------------- Pantalla de carga del detector ----------------
+const carga = { inicio: 0, aviso: null };
+const TEXTOS_CARGA = {
+  descarga: "Descargando el detector de huellas…",
+  prepara: "Preparando el detector de huellas…",
+  compatible: "Preparando el detector en modo compatible…",
+};
+
+function etapaCarga(etapa, avance) {
+  $("cargaEtapa").textContent = TEXTOS_CARGA[etapa] || etapa;
+  const barra = $("cargaBarra");
+  const conAvance = etapa === "descarga" && avance !== undefined;
+  barra.classList.toggle("indeterminada", !conAvance);
+  // La descarga llena hasta 85 %; el resto es preparar el detector.
+  barra.firstElementChild.style.width = conAvance ? `${Math.round(avance * 85)}%` : "";
+  $("cargaPorcentaje").textContent = conAvance ? `${Math.round(avance * 100)} %` : "";
+}
+
+function mostrarCarga() {
+  carga.inicio = performance.now();
+  etapaCarga("descarga", 0);
+  abrirModal($("modalCarga"));
+  // En equipos lentos puede pasar de varios segundos: se le avisa para que no cierre la página.
+  carga.aviso = setTimeout(() => { $("cargaLento").hidden = false; }, 8000);
+}
+
+function ocultarCarga() {
+  clearTimeout(carga.aviso);
+  cerrarModal($("modalCarga"));
+}
+
+function errorCarga(texto) {
+  clearTimeout(carga.aviso);
+  $("modalCarga").classList.add("con-error");
+  $("cargaTitulo").textContent = "No se pudo cargar el detector";
+  $("cargaEtapa").textContent = texto;
+  $("cargaPorcentaje").textContent = "";
+  $("cargaLento").hidden = true;
+  $("cargaReintentar").hidden = false;
 }
 
 // ---------------- Eventos ----------------
@@ -851,7 +919,8 @@ function abrirAyuda() {
 $("modalSiguiente").onclick = () => (ayuda.paso === ayuda.total - 1 ? cerrarModal(modal) : irPaso(ayuda.paso + 1));
 $("modalAtras").onclick = () => irPaso(ayuda.paso - 1);
 addEventListener("keydown", (e) => {
-  if (e.key === "Escape") abiertos.forEach(cerrarModal);
+  // La pantalla de carga no se puede cerrar: termina sola cuando el detector está listo.
+  if (e.key === "Escape") abiertos.forEach((m) => { if (!m.hasAttribute("data-fijo")) cerrarModal(m); });
   if (!abiertos.has(modal)) return;
   if (e.key === "ArrowRight") irPaso(ayuda.paso + 1);
   else if (e.key === "ArrowLeft") irPaso(ayuda.paso - 1);
@@ -960,15 +1029,20 @@ function terminar() {
     }
     if (sesion.estado !== "pendiente") { terminar(); return; }
   }
-  // Las instrucciones se muestran al entrar; la cámara y el modelo cargan mientras tanto.
-  abrirAyuda();
-  mensaje.textContent = "Cargando…";
+  // Primero se carga el detector (con su pantalla de carga); al terminar aparecen las instrucciones
+  // y la cámara se enciende detrás de ellas.
+  mensaje.textContent = "Cargando el detector de huellas…";
+  mostrarCarga();
   try {
-    estado.landmarker = await cargarModelo();
+    estado.landmarker = await cargarModelo(etapaCarga);
   } catch (e) {
-    mensaje.textContent = "No se pudo cargar el modelo: " + e.message;
+    errorCarga("Revisa tu conexión a internet e inténtalo de nuevo.");
+    mensaje.textContent = "No se pudo cargar el detector: " + e.message;
     return;
   }
+  ocultarCarga();
+  abrirAyuda();
   await iniciarCamara();
   requestAnimationFrame(bucle);
 })();
+$("cargaReintentar").onclick = () => location.reload();

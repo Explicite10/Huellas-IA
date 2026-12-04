@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Captura de Huellas</title>
-  <link rel="stylesheet" href="/static/styles.css?v=18">
+  <link rel="stylesheet" href="/static/styles.css?v=19">
 </head>
 <body>
 <header class="barra">
@@ -146,6 +146,31 @@
 
 <div class="visor-grande" id="visorGrande" hidden><img alt=""><p></p></div>
 
+<!-- Carga del detector: aparece al entrar y no se puede cerrar; desaparece sola cuando el detector está listo. -->
+<div class="modal modal-carga" id="modalCarga" data-fijo hidden>
+  <div class="modal-fondo"></div>
+  <div class="modal-caja" role="alertdialog" aria-modal="true" aria-labelledby="cargaTitulo" aria-describedby="cargaEtapa">
+    <svg class="huella-carga" viewBox="0 0 120 120" aria-hidden="true">
+      <circle class="halo" cx="60" cy="60" r="56"/>
+      <g class="trazos">
+        <path d="M38 88c4-7 6-15 6-26a16 16 0 0 1 32 0c0 15-2 28-8 38"/>
+        <path d="M30 76c2-5 3-9 3-14a27 27 0 0 1 54 0c0 9-1 18-3 26"/>
+        <path d="M60 62c0 15-4 28-12 38"/>
+        <path d="M27 50a34 34 0 0 1 66 0"/>
+        <path d="M52 104c6-10 9-24 9-42"/>
+        <path d="M36 34a32 32 0 0 1 48 0"/>
+      </g>
+      <rect class="escaner" x="22" y="20" width="76" height="4" rx="2"/>
+    </svg>
+    <h2 id="cargaTitulo">Cargando el detector de huellas</h2>
+    <p class="carga-etapa" id="cargaEtapa">Descargando el detector de huellas…</p>
+    <div class="carga-barra indeterminada" id="cargaBarra"><i></i></div>
+    <p class="carga-porcentaje" id="cargaPorcentaje"></p>
+    <p class="carga-lento" id="cargaLento" hidden>Tu dispositivo está tardando un poco más. No cierres esta página, ya casi está.</p>
+    <button type="button" class="primario" id="cargaReintentar" hidden>Reintentar</button>
+  </div>
+</div>
+
 <!-- Instrucciones: aparece al entrar y se puede volver a abrir con "Cómo tomar la foto". -->
 <div class="modal" id="modalAyuda" hidden>
   <div class="modal-fondo" data-cerrar></div>
@@ -272,6 +297,6 @@
   </div>
 </div>
 
-<script type="module" src="/static/app.js?v=19"></script>
+<script type="module" src="/static/app.js?v=20"></script>
 </body>
 </html>
