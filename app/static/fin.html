@@ -105,7 +105,9 @@
 
   const aprobada = s.estado === "completada" && s.aprobada;
   if (aprobada) {
-    pintar("ok", "¡Huellas registradas!", "Tus 4 huellas se capturaron con buena calidad.");
+    pintar("ok", "¡Huellas registradas!", s.mano === "ambas"
+      ? "Las huellas de tus dos manos se capturaron con buena calidad."
+      : "Tus 4 huellas se capturaron con buena calidad.");
   } else if (s.estado === "completada") {
     pintar("medio", "Captura registrada", "La calidad no alcanzó el mínimo requerido. El trámite te indicará si debes repetirla.");
   } else if (s.estado === "expirada") {

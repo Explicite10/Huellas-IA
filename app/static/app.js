@@ -156,7 +156,7 @@ function evaluar(res, ahora) {
   const c = ev.checks;
   if (!res || !res.landmarks || !res.landmarks.length) {
     estado.puntosPrevios = null;
-    ev.mensaje = "Coloca tu mano frente a la cámara: palma al frente y 4 dedos estirados";
+    ev.mensaje = "Pon tu mano frente a la cámara";
     return ev;
   }
   const pts = res.landmarks[0].map((p) => [p.x * vw, p.y * vh]);
@@ -223,25 +223,29 @@ function evaluar(res, ahora) {
     estado.historialEnfoque = [];
   }
 
+  // Instrucciones cortas para el usuario, en el orden en que conviene corregir.
+  const linterna = estado.caps.torch ? " o enciende la linterna" : "";
   const orden = [
-    ["palma", "Muestra la palma (yemas) hacia la cámara con la mano " + manoSel],
-    ["dedos", "Estira los 4 dedos"],
-    ["encuadre", "Centra los 4 dedos dentro de la imagen"],
-    ["distancia", "Acerca la mano a la cámara"],
-    ["separacion", "Separa ligeramente los dedos"],
-    ["luz", c.luz === "mal" ? "Necesitas más luz: enciende la linterna" : "Hay reflejo: inclina un poco la mano"],
-    ["quieto", "Mantén la mano quieta"],
-    ["enfoque", "Enfocando… si no enfoca, aleja un poco la mano o usa zoom"],
+    ["palma", manoSel === "auto" ? "Gira tu mano: muestra la palma" : `Usa tu mano ${manoSel}, con la palma a la cámara`],
+    ["dedos", "Estira tus 4 dedos"],
+    // Si los dedos ya se ven grandes y se salen, la mano está demasiado cerca.
+    ["encuadre", anchoMedio >= anchoMin ? "Aleja un poco la mano" : "Centra tus dedos en la pantalla"],
+    ["distancia", c.distancia === "mal" ? "Acerca la mano a la cámara" : "Un poco más cerca…"],
+    ["separacion", "Separa un poco los dedos"],
+    ["luz", c.luz === "mal" ? `Busca más luz${linterna}` : "Hay reflejo: inclina un poco la mano"],
+    ["quieto", "¡Quieto! Mantén la mano así"],
+    ["enfoque", "Quieto… estamos enfocando"],
   ];
   // Suficiente para intentar en segundo plano: la mano bien puesta aunque falte afinar enfoque o quietud.
   ev.enviable = ["palma", "dedos", "encuadre"].every((k) => c[k] === "ok") &&
     ["distancia", "luz", "enfoque"].every((k) => c[k] !== "mal");
   const fallo = orden.find(([k]) => c[k] !== "ok" && !(k === "separacion" && c[k] === "medio"));
   if (fallo) {
+    ev.falla = fallo[0];
     ev.mensaje = fallo[1];
     ev.nivel = c[fallo[0]] === "medio" ? "medio" : "mal";
   } else {
-    ev.mensaje = "¡Perfecto! No te muevas…";
+    ev.mensaje = "¡Perfecto! No te muevas";
     ev.nivel = "ok";
     ev.listo = true;
   }
@@ -292,12 +296,50 @@ function dibujar(ev) {
   });
 }
 
+// Guía en tiempo real: una instrucción a la vez. Un cambio se muestra cuando dura un momento,
+// para que el texto no parpadee mientras la mano se acomoda (salvo "¡Perfecto!" y "Analizando", que van al instante).
+const guia = { propuesto: "", desde: 0, mostrado: "" };
+const MS_ESTABLE_GUIA = 450;
+
+function mostrarGuia(texto, nivel, ahora = performance.now()) {
+  if (texto !== guia.propuesto) { guia.propuesto = texto; guia.desde = ahora; }
+  const inmediato = !guia.mostrado || nivel === "ok" || nivel === "analiza";
+  if (texto === guia.mostrado || (!inmediato && ahora - guia.desde < MS_ESTABLE_GUIA)) return;
+  guia.mostrado = texto;
+  mensaje.textContent = texto;
+  mensaje.className = `mensaje ${nivel === "mal" ? "" : nivel}`;
+  void mensaje.offsetWidth; // reinicia la animación de entrada
+  mensaje.classList.add("cambio");
+}
+
+/** Mensaje fijo (errores, "¡Listo!"): se muestra tal cual, sin esperar. */
+function mensajeFijo(texto, nivel = "mal") {
+  guia.propuesto = guia.mostrado = texto;
+  mensaje.textContent = texto;
+  mensaje.className = `mensaje ${nivel === "mal" ? "" : nivel}`;
+}
+
 function pintarChecklist(ev) {
   for (const li of document.querySelectorAll("#checklist li")) {
     li.className = ev.checks[li.dataset.k] || "";
   }
-  mensaje.textContent = ev.mensaje;
-  mensaje.className = "mensaje " + (ev.nivel === "ok" ? "ok" : ev.nivel === "medio" ? "medio" : "");
+  // Mientras se analiza una toma, si la mano aún necesita un ajuste (distancia, luz…) manda esa instrucción.
+  const soloFaltaQuietud = ev.listo || ev.falla === "quieto" || ev.falla === "enfoque";
+  if (estado.capturando && soloFaltaQuietud) {
+    mostrarGuia("Analizando… no te muevas", "analiza");
+  } else if (ev.listo && estado.mejor) {
+    // Ya hubo intentos que no alcanzaron: se le anima a seguir igual, sin mostrar puntajes.
+    mostrarGuia("¡Casi! Mantén la mano quieta", "ok");
+  } else {
+    mostrarGuia(ev.mensaje, ev.nivel);
+  }
+}
+
+/** Barra de avance sin números: qué tan cerca está la mejor captura de la calidad que se pide. */
+function pintarAvance() {
+  const mejor = estado.mejor?.calidad_global?.puntuacion;
+  $("avanceCaptura").hidden = !mejor;
+  if (mejor) $("avanceCapturaBarra").style.width = `${Math.min(100, (mejor / cfg.calidadObjetivo()) * 100)}%`;
 }
 
 // ---------------- Control de cámara (enfoque, linterna, zoom) ----------------
@@ -426,6 +468,12 @@ async function iniciarCamara() {
   video.srcObject = estado.stream;
   await video.play().catch(() => {});
   await new Promise((r) => (video.readyState >= 2 ? r() : video.addEventListener("loadeddata", r, { once: true })));
+  // La linterna se enciende sola (mejor luz = crestas más nítidas). Algunos equipos solo la aceptan
+  // con el video ya corriendo, por eso va aquí. iOS Safari no permite controlarla desde la web.
+  if (caps.torch && await aplicar({ torch: true })) {
+    estado.linterna = true;
+    $("btnLinterna").classList.add("activo");
+  }
   ajustarVisor();
   await listarCamaras(ajustes.deviceId);
 }
@@ -499,8 +547,8 @@ async function capturar(motivo, landmarksCand) {
     }
     blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.95));
   }
-  if (motivo !== "auto") mensaje.textContent = "Procesando huellas…";
-  pintarEstadoAuto(motivo === "auto" ? "Analizando huellas…" : "");
+  if (motivo !== "auto") mensajeFijo("Procesando huellas…", "analiza");
+  pintarEstadoAuto("");
   await enviar(blob, conLandmarks, motivo);
   estado.capturando = false;
   $("progreso").hidden = true;
@@ -511,13 +559,6 @@ function pintarEstadoAuto(texto) {
   el.hidden = !texto;
   el.textContent = texto;
   $("progreso").hidden = !estado.capturando;
-}
-
-/** Texto bajo el visor mientras se intenta solo: invita a seguir acomodando la mano. */
-function textoEsperaAuto() {
-  const mejor = estado.mejor?.calidad_global;
-  const base = "Ajusta despacio la mano hasta que los 4 cuadros estén en verde";
-  return mejor ? `${base} · mejor hasta ahora: ${mejor.puntuacion}/${cfg.calidadObjetivo()}` : base;
 }
 
 async function enviar(blob, landmarks, motivo) {
@@ -543,27 +584,30 @@ async function enviar(blob, landmarks, motivo) {
       estado.mejor = datos;
       mostrarResultado(estado.mejor);
     }
+    pintarAvance();
     if (TOKEN) {
       sesion = respuesta.sesion;
       $("btnFinalizar").hidden = false;
       if (sesion.estado !== "pendiente") { terminar(); return; }
+      if (respuesta.mano_terminada) { cambiarMano(respuesta.mano_terminada); return; }
     }
     const suficiente = cal >= cfg.calidadObjetivo() && datos.calidad_global.dedos_validos === 4;
     if (motivo === "auto" && !suficiente && $("chkReintentar").checked) {
+      // No alcanzó: se sigue intentando solo; la guía en vivo dice qué ajustar (sin puntajes).
       auto.libreDesde = performance.now() + PAUSA_MS;
-      pintarEstadoAuto(textoEsperaAuto());
+      pintarEstadoAuto("");
     } else {
       estado.armado = false;
       $("btnReiniciar").hidden = false;
       pintarEstadoAuto("");
-      if (suficiente) mensaje.textContent = "¡Listo! Huellas capturadas";
+      if (suficiente) mensajeFijo("¡Listo! Huellas capturadas", "ok");
     }
   } catch (e) {
-    if (motivo !== "auto") { mensaje.textContent = "Error: " + e.message; return; }
+    if (motivo !== "auto") { mensajeFijo("Error: " + e.message); return; }
     if (e.codigo === 422) {
       // El servidor no encontró la mano en esa toma: es normal mientras el usuario se acomoda.
       auto.libreDesde = performance.now() + PAUSA_MS;
-      pintarEstadoAuto(textoEsperaAuto());
+      pintarEstadoAuto("");
     } else if (e.codigo === 409 || e.codigo === 429) {
       estado.armado = false;
       pintarEstadoAuto(e.message);
@@ -571,7 +615,7 @@ async function enviar(blob, landmarks, motivo) {
       // Red o servidor con problemas: espera cada vez más (1 s, 2 s, 4 s… hasta 10 s) para no saturarlo.
       auto.errores++;
       auto.libreDesde = performance.now() + Math.min(10000, 1000 * 2 ** (auto.errores - 1));
-      pintarEstadoAuto(`Sin conexión con el servidor, reintentando… (${e.message})`);
+      pintarEstadoAuto("Sin conexión, reintentando…");
     }
   }
 }
@@ -581,6 +625,7 @@ function reiniciar() {
   Object.assign(auto, { libreDesde: 0, cand: null, errores: 0 });
   $("btnReiniciar").hidden = true;
   pintarEstadoAuto("");
+  pintarAvance();
 }
 
 // ---------------- Resultado ----------------
@@ -588,6 +633,8 @@ const ETAPAS = [["original", "Original"], ["contraste", "Contraste"], ["realce_g
 const NOMBRES = { indice: "Índice", medio: "Medio", anular: "Anular", menique: "Meñique" };
 
 function mostrarResultado(d) {
+  // En una sesión el usuario final no ve puntajes ni imágenes técnicas: solo la guía y los consejos.
+  if (TOKEN) return;
   $("vacio").hidden = true;
   $("resultado").hidden = false;
   const g = d.calidad_global;
@@ -661,7 +708,8 @@ function bucle() {
     guiarEnfoque(ev, ahora);
     medirRendimiento(performance.now() - t0, ahora);
 
-    if ($("chkAuto").checked && estado.armado) autoCaptura(ev, ahora);
+    // Con las instrucciones abiertas no se envía nada: el usuario aún no está listo.
+    if ($("chkAuto").checked && estado.armado && !hayModal()) autoCaptura(ev, ahora);
     estado.fps = 0.9 * estado.fps + 0.1 * (1000 / (ahora - estado.ultimoFrame));
     estado.ultimoFrame = ahora;
     const modoRes = $("selResolucion").value === "auto" ? ` (auto: ${rendimiento.motivo})` : "";
@@ -736,8 +784,144 @@ $("visorGrande").onclick = () => { $("visorGrande").hidden = true; };
 $("btnFinalizar").onclick = async () => {
   const r = await fetch(`/api/v1/captura/${TOKEN}/finalizar`, { method: "POST" });
   const datos = await r.json();
-  if (r.ok) terminar(); else mensaje.textContent = datos.detail;
+  if (!r.ok) { mensajeFijo(datos.detail); return; }
+  // Con ambas manos, "usar la mejor" de la primera pasa a la segunda.
+  const antes = sesion?.manos_listas?.length || 0;
+  sesion = datos;
+  if (datos.estado === "pendiente" && datos.manos_listas.length > antes) cambiarMano(datos.manos_listas.at(-1).mano);
+  else terminar();
 };
+
+// ---------------- Opciones de cámara (plegadas por defecto) ----------------
+$("btnOpciones").onclick = () => {
+  const abrir = $("btnOpciones").getAttribute("aria-expanded") !== "true";
+  $("btnOpciones").setAttribute("aria-expanded", String(abrir));
+  $("opciones").classList.toggle("abierto", abrir);
+  $("opciones").inert = !abrir;
+  document.body.classList.toggle("tecnico", abrir);
+};
+
+// ---------------- Modales (instrucciones y cambio de mano), con animación ----------------
+const abiertos = new Set();
+const hayModal = () => abiertos.size > 0;
+
+function abrirModal(el, alCerrar) {
+  clearTimeout(el._cierre);
+  el._alCerrar = alCerrar;
+  abiertos.add(el);
+  el.hidden = false;
+  void el.offsetWidth; // aplica el estado inicial antes de animar
+  el.classList.add("abierto");
+  el.querySelector(".primario")?.focus({ preventScroll: true });
+}
+
+function cerrarModal(el) {
+  if (!abiertos.has(el)) return;
+  abiertos.delete(el);
+  el.classList.remove("abierto");
+  // Se oculta al terminar la animación de salida (el respaldo cubre navegadores sin transitionend).
+  const ocultar = () => { if (!abiertos.has(el)) el.hidden = true; };
+  el.querySelector(".modal-caja").addEventListener("transitionend", ocultar, { once: true });
+  el._cierre = setTimeout(ocultar, 500);
+  el._alCerrar?.();
+}
+
+for (const el of document.querySelectorAll(".modal")) {
+  el.querySelectorAll("[data-cerrar]").forEach((b) => { b.addEventListener("click", () => cerrarModal(el)); });
+}
+
+// Instrucciones: carrusel de pasos.
+const ayuda = { paso: 0, total: 4 };
+const modal = $("modalAyuda");
+
+function irPaso(n) {
+  ayuda.paso = Math.max(0, Math.min(ayuda.total - 1, n));
+  $("carrusel").style.transform = `translateX(-${ayuda.paso * 100}%)`;
+  $("modalPaso").textContent = `Paso ${ayuda.paso + 1} de ${ayuda.total}`;
+  $("modalAtras").disabled = ayuda.paso === 0;
+  $("modalSiguiente").textContent = ayuda.paso === ayuda.total - 1 ? "Empezar" : "Siguiente";
+  [...$("modalPuntos").children].forEach((p, i) => p.classList.toggle("activo", i === ayuda.paso));
+}
+
+function abrirAyuda() {
+  irPaso(0);
+  abrirModal(modal);
+}
+
+$("modalSiguiente").onclick = () => (ayuda.paso === ayuda.total - 1 ? cerrarModal(modal) : irPaso(ayuda.paso + 1));
+$("modalAtras").onclick = () => irPaso(ayuda.paso - 1);
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") abiertos.forEach(cerrarModal);
+  if (!abiertos.has(modal)) return;
+  if (e.key === "ArrowRight") irPaso(ayuda.paso + 1);
+  else if (e.key === "ArrowLeft") irPaso(ayuda.paso - 1);
+});
+// Deslizar con el dedo entre pasos.
+let toqueX = null;
+$("carrusel").addEventListener("touchstart", (e) => { toqueX = e.touches[0].clientX; }, { passive: true });
+$("carrusel").addEventListener("touchend", (e) => {
+  if (toqueX === null) return;
+  const dx = e.changedTouches[0].clientX - toqueX;
+  toqueX = null;
+  if (Math.abs(dx) > 40) irPaso(ayuda.paso + (dx < 0 ? 1 : -1));
+});
+for (const id of ["btnAyuda", "btnAyudaVisor", "btnAyudaPanel"]) $(id).onclick = abrirAyuda;
+
+// ---------------- Ambas manos: primero una y después la contraria ----------------
+// Mano derecha con la palma a la cámara (índice a la derecha, pulgar abajo a la derecha); la izquierda es su espejo.
+const MANO_SVG = `
+  <rect class="piel" x="74" y="176" width="54" height="44" rx="10"/>
+  <rect class="piel" x="62" y="118" width="80" height="72" rx="24"/>
+  <rect class="piel" x="137" y="128" width="16" height="46" rx="8" transform="rotate(-32 145 174)"/>
+  <rect class="piel" x="62" y="88" width="17" height="48" rx="8.5"/>
+  <rect class="piel" x="82" y="68" width="18" height="66" rx="9"/>
+  <rect class="piel" x="103" y="62" width="18" height="72" rx="9"/>
+  <rect class="piel" x="124" y="74" width="17" height="60" rx="8.5"/>
+  <path class="linea" d="M78 150c14 6 32 6 50-2M84 166c12 4 24 4 36 0"/>`;
+const NOMBRE_MANO = { derecha: "derecha", izquierda: "izquierda" };
+
+function ilustracionManos(hecha, siguiente) {
+  // Izquierda a la izquierda y derecha a la derecha, como el usuario ve sus propias manos.
+  const mano = (cual, transform, cx) => {
+    const clase = cual === hecha ? "hecha" : cual === siguiente ? "siguiente" : "";
+    const ok = cual === hecha
+      ? `<g class="insignia-ok"><circle cx="${cx}" cy="40" r="16"/><path d="M${cx - 7} 40l5 5 9-10"/></g>` : "";
+    return `<g class="${clase}"><g class="cuerpo"><g transform="${transform}">${MANO_SVG}</g></g>${ok}
+      <text class="etiqueta" x="${cx}" y="244">${cual === "izquierda" ? "Izquierda" : "Derecha"}</text></g>`;
+  };
+  // Flecha de la mano lista hacia la que sigue.
+  const flecha = hecha === "izquierda" ? "M128 26 q32 -18 64 0 m-8 -8 l8 8 -10 4" : "M192 26 q-32 -18 -64 0 m8 -8 l-8 8 10 4";
+  return mano("izquierda", "translate(205 0) scale(-1 1)", 97) + mano("derecha", "translate(110 0)", 217)
+    + `<path class="flecha" d="${flecha}"/>`;
+}
+
+function pintarChipMano() {
+  const chip = $("chipMano");
+  if (sesion?.mano !== "ambas" || sesion.estado !== "pendiente") { chip.hidden = true; return; }
+  const n = sesion.manos_listas.length + 1;
+  chip.hidden = false;
+  chip.textContent = sesion.mano_actual === "auto" ? `Mano ${n} de 2` : `Mano ${NOMBRE_MANO[sesion.mano_actual]} · ${n} de 2`;
+}
+
+/** Terminó la primera mano: se reinicia la captura para la contraria y se explica con un modal. */
+function cambiarMano(hecha) {
+  const siguiente = sesion.mano_actual;
+  Object.assign(estado, { armado: true, intentos: 0, mejor: null });
+  Object.assign(auto, { libreDesde: 0, cand: null, errores: 0 });
+  estado.historialEnfoque = [];
+  $("selMano").value = siguiente;
+  $("btnFinalizar").hidden = true;
+  $("btnReiniciar").hidden = true;
+  pintarEstadoAuto("");
+  pintarAvance();
+  pintarChipMano();
+  $("ilusManos").innerHTML = ilustracionManos(hecha, siguiente);
+  $("manoTitulo").textContent = `¡Lista tu mano ${NOMBRE_MANO[hecha]}!`;
+  $("manoTexto").innerHTML = `Ahora pon tu <b>mano ${NOMBRE_MANO[siguiente]}</b> frente a la cámara, igual que antes.`;
+  $("manoContinuar").textContent = `Continuar con la mano ${NOMBRE_MANO[siguiente]}`;
+  mensajeFijo(`Ahora tu mano ${NOMBRE_MANO[siguiente]}`, "ok");
+  abrirModal($("modalMano"));
+}
 
 // ---------------- Modo sesión ----------------
 async function cargarSesion() {
@@ -747,8 +931,12 @@ async function cargarSesion() {
   sesion = datos;
   document.body.classList.add("modo-sesion");
   $("subtitulo").textContent = `${sesion.proyecto} · captura de huellas`;
-  $("selMano").value = sesion.mano;
+  $("tituloPanel").textContent = "Consejos";
+  const ambas = sesion.mano === "ambas";
+  document.body.classList.toggle("ambas", ambas);
+  $("selMano").value = ambas ? sesion.mano_actual : sesion.mano;
   $("selMano").disabled = sesion.mano !== "auto";
+  pintarChipMano();
   $("rngCalidad").value = sesion.calidad_minima;
   estado.intentos = sesion.intentos;
 }
@@ -772,7 +960,9 @@ function terminar() {
     }
     if (sesion.estado !== "pendiente") { terminar(); return; }
   }
-  mensaje.textContent = "Cargando modelo de manos…";
+  // Las instrucciones se muestran al entrar; la cámara y el modelo cargan mientras tanto.
+  abrirAyuda();
+  mensaje.textContent = "Cargando…";
   try {
     estado.landmarker = await cargarModelo();
   } catch (e) {

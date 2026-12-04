@@ -161,6 +161,8 @@ def procesar(img: np.ndarray, landmarks: list[dict] | None, mano_solicitada: str
         "fecha": datetime.now(timezone.utc).isoformat(),
         "estado": "ok" if len(validos) == 4 and n <= 3 else "calidad_insuficiente",
         "mano": mano,
+        # La que se ve en la foto (por la posición del pulgar); puede diferir de "mano" si se pidió otra.
+        "mano_detectada": mano_geo,
         "posicion_nist_slap": geometry.SLAP_NIST[mano],
         "landmarks_origen": origen,
         "imagen": {"ancho": w, "alto": h},

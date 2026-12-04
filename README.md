@@ -99,7 +99,7 @@ curl -X POST https://huellas.tuempresa.com/api/v1/sesiones \
        "url_retorno":"https://creditos.com/registro/paso-4","metadata":{"tramite":"alta"}}'
 ```
 
-Campos opcionales: `mano` (`auto|derecha|izquierda`), `calidad_minima` (20-95), `max_intentos` (1-20),
+Campos opcionales: `mano` (`auto|derecha|izquierda|ambas`, ver [Ambas manos](#ambas-manos)), `calidad_minima` (20-95), `max_intentos` (1-20),
 `webhook_url` (si no, la del proyecto; **obligatoria** en alguno de los dos, es el único canal del
 resultado), `expira_minutos` (5-1440), `metadata` (≤ 4 KB, vuelve en el aviso).
 Respuesta: `{ "id": "ses_…", "estado": "pendiente", "url_puente": "https://…/puente/<token>",
@@ -134,6 +134,21 @@ El usuario ve la misma pantalla de captura (sin JSON ni opciones técnicas). La 
 captura alcanza `calidad_minima` con los 4 dedos, al agotar `max_intentos` (queda `aprobada: false`) o con el
 botón “Usar la mejor captura”. Los envíos automáticos de la página (`automatico=true`) solo cuentan como intento
 si aprueban; los demás igual pueden quedar como la mejor captura (tope de 300 por sesión).
+
+### Ambas manos
+
+Con `"mano": "ambas"` la sesión toma **las dos manos** en la misma captura:
+
+1. El usuario empieza con la mano que quiera; el servicio detecta cuál es.
+2. Al terminarla (aprobada, sin intentos o con “Usar la mejor captura”) aparece un aviso “¡Lista tu mano derecha!
+   Ahora tu mano izquierda” con las instrucciones, y se pide **la contraria**. La misma mano otra vez se rechaza.
+3. `max_intentos` cuenta **por mano**. La sesión se aprueba solo si se aprueban las dos.
+4. Se entrega **una sola vez**, con las dos manos: en lugar de `resultado` llega `resultados.derecha` y
+   `resultados.izquierda`, y los archivos llevan prefijo (`derecha_captura.jpg`, `izquierda_indice_original.png`…).
+   `sesion.manos` trae el resumen de cada una (`mano`, `calidad`, `aprobada`, `intentos`) en el orden en que se tomaron.
+
+Mientras está en curso, `GET /api/v1/sesiones/{id}` incluye `mano_actual` (`auto` mientras no hay ninguna, luego la
+que falta) y `manos`.
 
 ### 4. Recibir la entrega (webhook)
 

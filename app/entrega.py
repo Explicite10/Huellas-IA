@@ -3,6 +3,7 @@
 Un solo POST multipart/form-data a la webhook_url del proyecto:
     evento      evento.json (application/json): evento, sesión y resultado (las imágenes van por nombre)
     imagenes    un archivo por imagen: captura.jpg, mano_anotada.jpg, indice_original.png, …
+                (con mano="ambas", con prefijo: derecha_captura.jpg, izquierda_indice_original.png, …)
 
 Cabeceras:
     X-Huellas-Evento:  sesion.completada | sesion.expirada | sesion.cancelada
@@ -53,8 +54,9 @@ def verificar(secreto: str, cabecera: str, cuerpo: bytes, tolerancia: int = TOLE
     return hmac.compare_digest(firmar(secreto, t, cuerpo), partes.get("v1", ""))
 
 
-def separar_imagenes(resultado: dict) -> tuple[dict, list[tuple[str, bytes, str]]]:
-    """Convierte el resultado del pipeline (imágenes en base64) en JSON con nombres + lista de archivos."""
+def separar_imagenes(resultado: dict, prefijo: str = "") -> tuple[dict, list[tuple[str, bytes, str]]]:
+    """Convierte el resultado del pipeline (imágenes en base64) en JSON con nombres + lista de archivos.
+    prefijo ("derecha_", "izquierda_") distingue los archivos de cada mano cuando se toman las dos."""
     limpio = json.loads(json.dumps(resultado))
     archivos: list[tuple[str, bytes, str]] = []
 
@@ -65,10 +67,10 @@ def separar_imagenes(resultado: dict) -> tuple[dict, list[tuple[str, bytes, str]
 
     imagenes = {}
     if anotada := limpio.pop("imagen_anotada", None):
-        imagenes["mano_anotada"] = archivo("mano_anotada.jpg", anotada)
+        imagenes["mano_anotada"] = archivo(f"{prefijo}mano_anotada.jpg", anotada)
     for dedo in limpio["dedos"]:
         if "imagenes" in dedo:
-            dedo["imagenes"] = {etapa: archivo(f"{dedo['dedo']}_{etapa}.png", uri)
+            dedo["imagenes"] = {etapa: archivo(f"{prefijo}{dedo['dedo']}_{etapa}.png", uri)
                                 for etapa, uri in dedo["imagenes"].items()}
     limpio["imagenes"] = imagenes
     return limpio, archivos

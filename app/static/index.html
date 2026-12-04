@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Captura de Huellas</title>
-  <link rel="stylesheet" href="/static/styles.css?v=15">
+  <link rel="stylesheet" href="/static/styles.css?v=18">
 </head>
 <body>
 <header class="barra">
@@ -15,7 +15,7 @@
       <p id="subtitulo">4 dedos · índice a meñique · evaluación en tiempo real</p>
     </div>
   </div>
-  <a class="enlace" href="/docs" target="_blank" rel="noopener">API /docs</a>
+  <a class="enlace solo-demo" href="/docs" target="_blank" rel="noopener">API /docs</a>
 </header>
 
 <main class="layout">
@@ -24,16 +24,19 @@
       <div class="visor" id="visor">
         <video id="video" playsinline muted autoplay></video>
         <canvas id="overlay"></canvas>
-        <div class="estado-auto" id="estadoAuto" hidden></div>
-        <div class="mensaje" id="mensaje">Iniciando cámara…</div>
+        <div class="mensaje" id="mensaje" role="status" aria-live="polite">Iniciando cámara…</div>
+        <button type="button" class="btn-ayuda" id="btnAyudaVisor" aria-label="Ver cómo tomar la foto">?</button>
         <div class="progreso" id="progreso" hidden>
           <svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" class="pista"/><circle cx="22" cy="22" r="19" class="avance" id="avance"/></svg>
         </div>
+        <div class="estado-auto" id="estadoAuto" hidden></div>
+        <div class="chip-mano" id="chipMano" hidden></div>
+        <div class="avance-captura" id="avanceCaptura" hidden aria-hidden="true"><i id="avanceCapturaBarra"></i></div>
         <div class="flash" id="flash"></div>
       </div>
     </div>
 
-    <div class="yemas" id="yemas" aria-label="Vista previa de contraste de cada yema">
+    <div class="yemas" id="yemas" aria-label="Vista previa de cada yema">
       <figure><canvas width="96" height="128"></canvas><figcaption>Índice <b>–</b></figcaption></figure>
       <figure><canvas width="96" height="128"></canvas><figcaption>Medio <b>–</b></figcaption></figure>
       <figure><canvas width="96" height="128"></canvas><figcaption>Anular <b>–</b></figcaption></figure>
@@ -46,68 +49,81 @@
       <label class="boton secundario solo-demo">Subir foto<input type="file" id="archivo" accept="image/*" hidden></label>
       <button id="btnLinterna" class="secundario" hidden>Linterna</button>
       <button id="btnReiniciar" class="secundario" hidden>Nueva captura</button>
+      <button id="btnAyuda" class="secundario" type="button">Cómo tomar la foto</button>
     </div>
 
-    <div class="ajustes">
-      <label>Cámara <select id="selCamara"></select></label>
-      <label>Resolución
-        <select id="selResolucion">
-          <option value="auto" selected>Automática</option>
-          <option value="3840x2160">Máxima (4K)</option>
-          <option value="1920x1080">1080p</option>
-          <option value="1280x720">720p</option>
-        </select>
-      </label>
-      <label>Mano
-        <select id="selMano">
-          <option value="auto">Automática</option>
-          <option value="derecha">Derecha</option>
-          <option value="izquierda">Izquierda</option>
-        </select>
-      </label>
-      <label class="check"><input type="checkbox" id="chkAuto" checked> Captura automática</label>
-      <label class="check solo-demo"><input type="checkbox" id="chkReintentar" checked> Reintentar hasta lograr calidad</label>
-      <label id="lblZoom" hidden>Zoom <input type="range" id="rngZoom"></label>
-      <details class="solo-demo">
-        <summary>Avanzado</summary>
-        <label>Ancho mínimo de dedo (px) <input type="range" id="rngAncho" min="80" max="320" value="150"><output id="outAncho">150</output></label>
-        <label>Umbral de enfoque <input type="range" id="rngEnfoque" min="0.5" max="12" step="0.1" value="2.5"><output id="outEnfoque">2.5</output></label>
-        <label>Calidad objetivo <input type="range" id="rngCalidad" min="30" max="90" value="65"><output id="outCalidad">65</output></label>
-        <label id="lblFoco" hidden>Enfoque manual <input type="range" id="rngFoco"></label>
-        <label class="check"><input type="checkbox" id="chkFoto"> Usar foto de máxima resolución (ImageCapture)</label>
-      </details>
-    </div>
+    <!-- Opciones: la configuración actual es la predeterminada; solo se ve al desplegarla. -->
+    <button type="button" class="opciones-toggle" id="btnOpciones" aria-expanded="false" aria-controls="opciones">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="10" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+      <span>Opciones de cámara</span>
+      <svg class="chevron" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6"/></svg>
+    </button>
+    <div class="opciones" id="opciones" inert>
+      <div class="opciones-int">
+        <p class="opciones-nota">Ya está configurado para funcionar así. Cambia algo solo si tienes problemas con la cámara.</p>
+        <div class="ajustes">
+          <label>Cámara <select id="selCamara"></select></label>
+          <label>Resolución
+            <select id="selResolucion">
+              <option value="auto" selected>Automática</option>
+              <option value="3840x2160">Máxima (4K)</option>
+              <option value="1920x1080">1080p</option>
+              <option value="1280x720">720p</option>
+            </select>
+          </label>
+          <label>Mano
+            <select id="selMano">
+              <option value="auto">Automática</option>
+              <option value="derecha">Derecha</option>
+              <option value="izquierda">Izquierda</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="chkAuto" checked> Captura automática</label>
+          <label class="check solo-demo"><input type="checkbox" id="chkReintentar" checked> Reintentar hasta lograr calidad</label>
+          <label id="lblZoom" hidden>Zoom <input type="range" id="rngZoom"></label>
+          <details class="solo-demo">
+            <summary>Avanzado</summary>
+            <label>Ancho mínimo de dedo (px) <input type="range" id="rngAncho" min="80" max="320" value="150"><output id="outAncho">150</output></label>
+            <label>Umbral de enfoque <input type="range" id="rngEnfoque" min="0.5" max="12" step="0.1" value="2.5"><output id="outEnfoque">2.5</output></label>
+            <label>Calidad objetivo <input type="range" id="rngCalidad" min="30" max="90" value="65"><output id="outCalidad">65</output></label>
+            <label id="lblFoco" hidden>Enfoque manual <input type="range" id="rngFoco"></label>
+            <label class="check"><input type="checkbox" id="chkFoto"> Usar foto de máxima resolución (ImageCapture)</label>
+          </details>
+        </div>
 
-    <ul class="checklist" id="checklist">
-      <li data-k="mano">Mano detectada</li>
-      <li data-k="palma">Palma hacia la cámara</li>
-      <li data-k="dedos">4 dedos extendidos</li>
-      <li data-k="encuadre">Dedos dentro del encuadre</li>
-      <li data-k="distancia">Distancia adecuada <small id="detDistancia"></small></li>
-      <li data-k="separacion">Dedos ligeramente separados</li>
-      <li data-k="luz">Iluminación <small id="detLuz"></small></li>
-      <li data-k="quieto">Mano estable</li>
-      <li data-k="enfoque">Enfoque nítido <small id="detEnfoque"></small></li>
-    </ul>
-    <p class="telemetria" id="telemetria"></p>
+        <ul class="checklist" id="checklist">
+          <li data-k="mano">Mano detectada</li>
+          <li data-k="palma">Palma hacia la cámara</li>
+          <li data-k="dedos">4 dedos extendidos</li>
+          <li data-k="encuadre">Dedos dentro del encuadre</li>
+          <li data-k="distancia">Distancia adecuada <small id="detDistancia"></small></li>
+          <li data-k="separacion">Dedos ligeramente separados</li>
+          <li data-k="luz">Iluminación <small id="detLuz"></small></li>
+          <li data-k="quieto">Mano estable</li>
+          <li data-k="enfoque">Enfoque nítido <small id="detEnfoque"></small></li>
+        </ul>
+        <p class="telemetria" id="telemetria"></p>
+      </div>
+    </div>
   </section>
 
   <section class="panel resultado-panel">
     <div class="encabezado-resultado">
-      <h2>Resultado</h2>
-      <span class="insignia" id="insignia" hidden></span>
+      <h2 id="tituloPanel">Resultado</h2>
+      <span class="insignia solo-demo" id="insignia" hidden></span>
     </div>
     <div id="vacio" class="vacio">
-      <p>Solo pon tu mano frente a la cámara con la <b>palma hacia ella</b> y los <b>4 dedos estirados</b> y ligeramente
-        separados, y muévela despacio (más cerca o más lejos) hasta que los <b>4 cuadros estén en verde</b>.
-        No hay que presionar nada: la cámara analiza sola y termina en cuanto logra una buena captura.</p>
+      <p>Pon tu mano frente a la cámara con la <b>palma hacia ella</b> y los <b>4 dedos estirados</b> y un poco
+        separados. Acércala despacio hasta que los <b>cuadros de tus dedos estén en verde</b> y mantenla quieta.
+        No tienes que presionar nada: la cámara analiza sola y termina en cuanto logra una buena captura.</p>
       <ul>
         <li>En celular usa la cámara trasera y enciende la linterna.</li>
-        <li>Si la cámara no enfoca de cerca, aleja un poco la mano y usa el zoom.</li>
+        <li>Si la cámara no enfoca de cerca, aleja un poco la mano.</li>
         <li>Evita fondos del color de la piel y luz directa que genere reflejos.</li>
       </ul>
+      <button type="button" class="secundario" id="btnAyudaPanel">Ver instrucciones</button>
     </div>
-    <div id="resultado" hidden>
+    <div id="resultado" class="solo-demo" hidden>
       <div class="resumen" id="resumen"></div>
       <ul class="advertencias" id="advertencias"></ul>
       <img id="imgMano" class="img-mano" alt="Mano con regiones de cada dedo">
@@ -130,6 +146,132 @@
 
 <div class="visor-grande" id="visorGrande" hidden><img alt=""><p></p></div>
 
-<script type="module" src="/static/app.js?v=16"></script>
+<!-- Instrucciones: aparece al entrar y se puede volver a abrir con "Cómo tomar la foto". -->
+<div class="modal" id="modalAyuda" hidden>
+  <div class="modal-fondo" data-cerrar></div>
+  <div class="modal-caja" role="dialog" aria-modal="true" aria-labelledby="modalTitulo">
+    <button type="button" class="modal-cerrar" data-cerrar aria-label="Cerrar">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+    <p class="modal-paso" id="modalPaso">Paso 1 de 4</p>
+    <div class="carrusel">
+      <div class="carrusel-pista" id="carrusel">
+        <!-- Paso 1: la linterna se enciende sola -->
+        <section class="diapo" aria-labelledby="modalTitulo">
+          <svg class="ilus ilus-0" viewBox="0 0 200 220" aria-hidden="true">
+            <rect class="pantalla" x="50" y="14" width="100" height="192" rx="20"/>
+            <rect class="lentes" x="62" y="26" width="46" height="70" rx="14"/>
+            <circle class="lente" cx="85" cy="44" r="11"/>
+            <circle class="lente" cx="85" cy="76" r="11"/>
+            <circle class="flash" cx="124" cy="56" r="9"/>
+            <circle class="brillo" cx="124" cy="56" r="9"/>
+            <g class="rayos">
+              <path d="M138 44l16-11M140 56h20M138 68l16 11M124 40V24M124 72v16"/>
+            </g>
+          </svg>
+          <h2 id="modalTitulo">Encendemos la linterna</h2>
+          <p>Para una <b>mejor toma</b>, la linterna de tu celular <b>se enciende sola</b>. Déjala prendida.
+            Si no se prende, toca el botón <b>Linterna</b> o ponte en un lugar con mucha luz.</p>
+        </section>
+        <!-- Paso 2: mano frente a la cámara -->
+        <section class="diapo">
+          <svg class="ilus ilus-1" viewBox="0 0 200 220" aria-hidden="true">
+            <rect class="pantalla" x="28" y="8" width="144" height="204" rx="20"/>
+            <g class="mano">
+              <rect class="piel" x="74" y="176" width="54" height="44" rx="10"/>
+              <rect class="piel" x="62" y="118" width="80" height="72" rx="24"/>
+              <rect class="piel" x="137" y="128" width="16" height="46" rx="8" transform="rotate(-32 145 174)"/>
+              <rect class="piel" x="62" y="88" width="17" height="48" rx="8.5"/>
+              <rect class="piel" x="82" y="68" width="18" height="66" rx="9"/>
+              <rect class="piel" x="103" y="62" width="18" height="72" rx="9"/>
+              <rect class="piel" x="124" y="74" width="17" height="60" rx="8.5"/>
+              <path class="linea" d="M78 150c14 6 32 6 50-2M84 166c12 4 24 4 36 0"/>
+            </g>
+          </svg>
+          <h2>Pon tu mano frente a la cámara</h2>
+          <p>Muestra la <b>palma</b>, con los <b>4 dedos estirados</b> y un poco separados.</p>
+          <p class="nota-ambas">Vamos a tomar <b>tus dos manos</b>: empieza con la que quieras y después te pedimos la otra.</p>
+        </section>
+        <!-- Paso 2: acercar hasta que los cuadros se pongan en verde -->
+        <section class="diapo">
+          <svg class="ilus ilus-2" viewBox="0 0 200 220" aria-hidden="true">
+            <rect class="pantalla" x="28" y="8" width="144" height="204" rx="20"/>
+            <g class="mano">
+              <rect class="piel" x="74" y="176" width="54" height="44" rx="10"/>
+              <rect class="piel" x="62" y="118" width="80" height="72" rx="24"/>
+              <rect class="piel" x="137" y="128" width="16" height="46" rx="8" transform="rotate(-32 145 174)"/>
+              <rect class="piel" x="62" y="88" width="17" height="48" rx="8.5"/>
+              <rect class="piel" x="82" y="68" width="18" height="66" rx="9"/>
+              <rect class="piel" x="103" y="62" width="18" height="72" rx="9"/>
+              <rect class="piel" x="124" y="74" width="17" height="60" rx="8.5"/>
+              <path class="linea" d="M78 150c14 6 32 6 50-2M84 166c12 4 24 4 36 0"/>
+              <rect class="yema" x="59" y="85" width="23" height="28" rx="6"/>
+              <rect class="yema" x="79" y="65" width="24" height="28" rx="6"/>
+              <rect class="yema" x="100" y="59" width="24" height="28" rx="6"/>
+              <rect class="yema" x="121" y="71" width="23" height="28" rx="6"/>
+            </g>
+          </svg>
+          <h2>Acércala despacio</h2>
+          <p>Ve acercando la mano hasta que los <b>cuadros de tus dedos se pongan en verde</b>.</p>
+        </section>
+        <!-- Paso 3: quieto mientras se analiza -->
+        <section class="diapo">
+          <svg class="ilus ilus-3" viewBox="0 0 200 220" aria-hidden="true">
+            <rect class="pantalla" x="28" y="8" width="144" height="204" rx="20"/>
+            <g class="mano">
+              <rect class="piel" x="74" y="176" width="54" height="44" rx="10"/>
+              <rect class="piel" x="62" y="118" width="80" height="72" rx="24"/>
+              <rect class="piel" x="137" y="128" width="16" height="46" rx="8" transform="rotate(-32 145 174)"/>
+              <rect class="piel" x="62" y="88" width="17" height="48" rx="8.5"/>
+              <rect class="piel" x="82" y="68" width="18" height="66" rx="9"/>
+              <rect class="piel" x="103" y="62" width="18" height="72" rx="9"/>
+              <rect class="piel" x="124" y="74" width="17" height="60" rx="8.5"/>
+              <path class="linea" d="M78 150c14 6 32 6 50-2M84 166c12 4 24 4 36 0"/>
+              <rect class="yema ok" x="59" y="85" width="23" height="28" rx="6"/>
+              <rect class="yema ok" x="79" y="65" width="24" height="28" rx="6"/>
+              <rect class="yema ok" x="100" y="59" width="24" height="28" rx="6"/>
+              <rect class="yema ok" x="121" y="71" width="23" height="28" rx="6"/>
+            </g>
+            <g class="analiza">
+              <circle class="anillo-pista" cx="150" cy="34" r="13"/>
+              <circle class="anillo" cx="150" cy="34" r="13"/>
+              <path class="palomita" d="M144 34l4.5 4.5L157 30"/>
+            </g>
+          </svg>
+          <h2>Mantenla quieta</h2>
+          <p>Quédate así hasta que terminemos de analizar. Te avisamos en la pantalla qué hacer en cada momento.</p>
+        </section>
+      </div>
+    </div>
+    <div class="modal-pie">
+      <button type="button" class="secundario" id="modalAtras">Atrás</button>
+      <div class="puntos" id="modalPuntos" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <button type="button" class="primario" id="modalSiguiente">Siguiente</button>
+    </div>
+  </div>
+</div>
+
+<!-- Cambio de mano (sesiones con mano="ambas"): aparece al terminar la primera mano. -->
+<div class="modal" id="modalMano" hidden>
+  <div class="modal-fondo" data-cerrar></div>
+  <div class="modal-caja" role="dialog" aria-modal="true" aria-labelledby="manoTitulo">
+    <p class="modal-paso">Mano 2 de 2</p>
+    <svg class="ilus ilus-manos" id="ilusManos" viewBox="0 0 320 250" aria-hidden="true"></svg>
+    <div class="diapo">
+      <h2 id="manoTitulo">¡Lista tu primera mano!</h2>
+      <p id="manoTexto">Ahora pon tu otra mano frente a la cámara.</p>
+    </div>
+    <ol class="pasos-cortos">
+      <li>Muestra la <b>palma</b> con los <b>4 dedos estirados</b>.</li>
+      <li>Acércala hasta que los <b>cuadros de tus dedos estén en verde</b>.</li>
+      <li>Mantenla <b>quieta</b> hasta que terminemos de analizar.</li>
+    </ol>
+    <div class="modal-pie">
+      <button type="button" class="primario modal-ancho" id="manoContinuar" data-cerrar>Continuar</button>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="/static/app.js?v=19"></script>
 </body>
 </html>

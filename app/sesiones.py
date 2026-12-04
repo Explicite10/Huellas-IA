@@ -40,6 +40,8 @@ ACTIVOS = ("pendiente", "error_entrega")
 TERMINADOS = ("completada", "expirada", "cancelada")
 # Envíos automáticos de la página (no gastan intentos si no aprueban): tope por sesión contra abusos.
 MAX_INTENTOS_AUTO = 300
+MANOS = ("derecha", "izquierda")
+CONTRARIA = {"derecha": "izquierda", "izquierda": "derecha"}
 
 
 def ahora() -> datetime:
@@ -74,13 +76,32 @@ class Sesion:
     celular_conectado: bool = False
     entrega: dict | None = None
     # Datos biométricos: solo mientras la sesión está activa; se borran al entregar, expirar o cancelar.
+    # mejor_* es la mano que se está capturando ahora.
     mejor_resultado: dict | None = field(default=None, repr=False)
     mejor_captura: tuple[bytes, str] | None = field(default=None, repr=False)
+    # mano="ambas": manos ya terminadas, en el orden en que se tomaron. Cada una:
+    # {mano, calidad, aprobada, intentos, resultado, captura}
+    manos_listas: list[dict] = field(default_factory=list, repr=False)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+
+    @property
+    def ambas(self) -> bool:
+        return self.mano == "ambas"
+
+    def mano_pedida(self) -> str:
+        """La mano que se captura ahora. En "ambas": la que quiera el usuario y luego la contraria."""
+        if not self.ambas:
+            return self.mano
+        return CONTRARIA[self.manos_listas[0]["mano"]] if self.manos_listas else "auto"
+
+    def resumen_manos(self) -> list[dict]:
+        return [{k: m[k] for k in ("mano", "calidad", "aprobada", "intentos")} for m in self.manos_listas]
 
     def olvidar_huellas(self) -> None:
         self.mejor_resultado = None
         self.mejor_captura = None
+        for m in self.manos_listas:
+            m["resultado"] = m["captura"] = None
 
 
 _sesiones: dict[str, Sesion] = {}
@@ -107,7 +128,8 @@ def reiniciar_memoria() -> None:
 class CrearSesion(BaseModel):
     referencia_externa: str | None = Field(None, max_length=200,
                                            description="Tu identificador (cliente, trámite…); vuelve en el aviso")
-    mano: Literal["auto", "derecha", "izquierda"] = "auto"
+    mano: Literal["auto", "derecha", "izquierda", "ambas"] = Field(
+        "auto", description='"ambas": primero la mano que elija el usuario y después la contraria')
     calidad_minima: int | None = Field(None, ge=20, le=95, description="Calidad global para aprobar (0-100)")
     max_intentos: int | None = Field(None, ge=1, le=20)
     url_retorno: str | None = Field(None, description="A dónde regresa el usuario al terminar")
@@ -156,6 +178,7 @@ def vista(s: Sesion) -> dict:
         "max_intentos": s.max_intentos,
         "intentos": s.intentos,
         "mejor_calidad": s.mejor_calidad,
+        **({"mano_actual": s.mano_pedida() if activa else None, "manos": s.resumen_manos()} if s.ambas else {}),
         # Recomendado: en celular abre la cámara directo; en computadora muestra un QR y espera.
         "url_puente": f"{s.url_base}/puente/{s.token}" if activa else None,
         "url_captura": f"{s.url_base}/captura/{s.token}" if activa else None,
@@ -175,6 +198,9 @@ def _config_publica(s: Sesion) -> dict:
         "estado": s.estado,
         "aprobada": s.aprobada,
         "mano": s.mano,
+        # La mano que se pide ahora ("auto" = la que quiera el usuario) y las que ya se tomaron.
+        "mano_actual": s.mano_pedida(),
+        "manos_listas": [{"mano": m["mano"], "aprobada": m["aprobada"]} for m in s.manos_listas],
         "calidad_minima": s.calidad_minima,
         "max_intentos": s.max_intentos,
         "intentos": s.intentos,
@@ -216,22 +242,52 @@ def _terminar_sin_resultado(s: Sesion, estado: str) -> None:
         entrega.enviar(s.webhook_url, _secreto(s), f"sesion.{estado}", {"sesion": vista(s)}, reintentos=0))
 
 
-async def finalizar(s: Sesion) -> None:
-    """Entrega el mejor intento al proyecto y, si lo confirma, borra las huellas de la memoria."""
-    resultado = s.mejor_resultado
-    s.aprobada = bool(resultado["calidad_global"]["puntuacion"] >= s.calidad_minima
-                      and resultado["calidad_global"]["dedos_validos"] == 4)
-    s.estado = "entregando"  # la página del QR espera; aún no se confirma
-    limpio, archivos = entrega.separar_imagenes(resultado)
-    contenido, tipo = s.mejor_captura
-    nombre = "captura.png" if tipo == "image/png" else "captura.jpg"
+def _aprobado(s: Sesion, resultado: dict) -> bool:
+    return bool(resultado["calidad_global"]["puntuacion"] >= s.calidad_minima
+                and resultado["calidad_global"]["dedos_validos"] == 4)
+
+
+def _preparar(resultado: dict, captura: tuple[bytes, str], prefijo: str = "") -> tuple[dict, list]:
+    """Resultado con las imágenes por nombre + los archivos. prefijo distingue cada mano en "ambas"."""
+    limpio, archivos = entrega.separar_imagenes(resultado, prefijo)
+    contenido, tipo = captura
+    nombre = prefijo + ("captura.png" if tipo == "image/png" else "captura.jpg")
     archivos.insert(0, (nombre, contenido, tipo))
     limpio["imagenes"] = {"captura": nombre, **limpio["imagenes"]}
+    return limpio, archivos
+
+
+def cerrar_mano(s: Sesion) -> None:
+    """mano="ambas": guarda la mejor captura de la mano actual y deja lista la sesión para la otra."""
+    resultado = s.mejor_resultado
+    s.manos_listas.append({"mano": resultado["mano"], "calidad": s.mejor_calidad,
+                           "aprobada": _aprobado(s, resultado), "intentos": s.intentos,
+                           "resultado": resultado, "captura": s.mejor_captura})
+    s.mejor_resultado = s.mejor_captura = s.mejor_calidad = None
+    s.intentos = 0
+
+
+async def finalizar(s: Sesion) -> None:
+    """Entrega el mejor intento al proyecto y, si lo confirma, borra las huellas de la memoria."""
+    if s.ambas:
+        # Cada mano va con sus imágenes: derecha_captura.jpg, izquierda_indice_original.png…
+        resultados, archivos = {}, []
+        for m in s.manos_listas:
+            resultados[m["mano"]], propios = _preparar(m["resultado"], m["captura"], f"{m['mano']}_")
+            archivos += propios
+        s.aprobada = all(m["aprobada"] for m in s.manos_listas)
+        s.mejor_calidad = min(m["calidad"] for m in s.manos_listas)
+        contenido = {"resultados": resultados}
+    else:
+        s.aprobada = _aprobado(s, s.mejor_resultado)
+        limpio, archivos = _preparar(s.mejor_resultado, s.mejor_captura)
+        contenido = {"resultado": limpio}
+    s.estado = "entregando"  # la página del QR espera; aún no se confirma
 
     finalizada = ahora()
     sesion_aviso = {**vista(s), "estado": "completada", "finalizada": _iso(finalizada)}
     estado = await entrega.enviar(s.webhook_url, _secreto(s), "sesion.completada",
-                                  {"sesion": sesion_aviso, "resultado": limpio}, archivos)
+                                  {"sesion": sesion_aviso, **contenido}, archivos)
     s.entrega = {k: estado[k] for k in ("ok", "codigo", "error", "intentos", "id")}
     if estado["ok"]:
         s.olvidar_huellas()
@@ -372,26 +428,37 @@ async def nuevo_intento(token: str, imagen: UploadFile = File(...), landmarks: s
                 puntos = json.loads(landmarks)
             except json.JSONDecodeError:
                 raise HTTPException(status_code=400, detail="landmarks no es JSON válido")
+        pedida = s.mano_pedida()
         try:
-            resultado = await asyncio.to_thread(pipeline.procesar, img, puntos, s.mano, True)
+            resultado = await asyncio.to_thread(pipeline.procesar, img, puntos, pedida, True)
         except pipeline.SinManoError as e:
             raise HTTPException(status_code=422, detail=str(e))
+        if s.ambas and pedida != "auto" and resultado["mano_detectada"] != pedida:
+            # La segunda mano debe ser la contraria: no se acepta la misma mano dos veces.
+            raise HTTPException(status_code=422, detail=f"Esa no es tu mano {pedida}")
 
         calidad = resultado["calidad_global"]["puntuacion"]
-        if s.mejor_calidad is None or calidad > s.mejor_calidad:
+        aprobado = _aprobado(s, resultado)
+        # Un intento aprobado siempre es el que se entrega, aunque otro previo tuviera más puntos sin aprobar.
+        if aprobado or s.mejor_calidad is None or calidad > s.mejor_calidad:
             s.mejor_calidad = calidad
             s.mejor_resultado = resultado
             s.mejor_captura = (datos, imagen.content_type or "image/jpeg")
 
-        aprobado = calidad >= s.calidad_minima and resultado["calidad_global"]["dedos_validos"] == 4
         if automatico:
             s.intentos_auto += 1
         if aprobado or not automatico:
             s.intentos += 1
+        intento = s.intentos
+        mano_terminada = None
         if aprobado or s.intentos >= s.max_intentos:
-            await finalizar(s)
-    return {"intento": s.intentos, "intento_aprobado": aprobado, "sesion": _config_publica(s),
-            "resultado": resultado}
+            if s.ambas:
+                cerrar_mano(s)
+                mano_terminada = s.manos_listas[-1]["mano"]
+            if not s.ambas or len(s.manos_listas) == 2:
+                await finalizar(s)
+    return {"intento": intento, "intento_aprobado": aprobado, "mano_terminada": mano_terminada,
+            "sesion": _config_publica(s), "resultado": resultado}
 
 
 @captura_api.post("/{token}/finalizar")
@@ -401,7 +468,14 @@ async def finalizar_captura(token: str):
     async with s.lock:
         if s.estado not in ACTIVOS:
             raise HTTPException(status_code=409, detail=f"La sesión ya está {s.estado}")
-        if not s.mejor_resultado:
+        if s.estado == "pendiente" and s.ambas:
+            # "Usar la mejor captura" cierra la mano actual; con las dos listas se entrega.
+            if not s.mejor_resultado:
+                raise HTTPException(status_code=409, detail="Aún no hay ninguna captura de esta mano")
+            cerrar_mano(s)
+            if len(s.manos_listas) < 2:
+                return _config_publica(s)
+        elif not s.mejor_resultado and not s.manos_listas:
             raise HTTPException(status_code=409, detail="Aún no hay ninguna captura")
         await finalizar(s)
     return _config_publica(s)

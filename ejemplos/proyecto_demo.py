@@ -85,16 +85,20 @@ document.addEventListener("click",e=>{{const f=e.target.closest("figure");
 @app.get("/")
 def inicio():
     return pagina("""<div class="c"><p>Paso 3 de 4: registra tus huellas.</p>
-<form method="post" action="/iniciar"><input name="referencia" value="cliente-123">
+<form method="post" action="/iniciar" style="display:flex;flex-wrap:wrap;gap:8px">
+<input name="referencia" value="cliente-123">
+<select name="mano" style="font:inherit;padding:10px;border-radius:8px;border:1px solid #ccd">
+  <option value="ambas" selected>Ambas manos</option><option value="auto">Una mano (la que sea)</option>
+  <option value="derecha">Mano derecha</option><option value="izquierda">Mano izquierda</option></select>
 <button>Registrar huellas</button></form></div>""")
 
 
 @app.post("/iniciar")
-def iniciar(referencia: str = Form(...)):
+def iniciar(referencia: str = Form(...), mano: str = Form("ambas")):
     with cliente_servicio() as c:
         r = c.post("/api/v1/sesiones", json={
             "referencia_externa": referencia,
-            "mano": "auto",
+            "mano": mano,
             "url_retorno": f"{URL_PROPIA}/registro/fin",
             "webhook_url": f"{URL_PROPIA}/webhooks/huellas",
             "metadata": {"paso": 3},
@@ -128,7 +132,7 @@ async def webhook(request: Request, x_huellas_firma: str = Header(""), x_huellas
     evento = json.loads(await formulario["evento"].read())
     carpeta = DATOS / evento["datos"]["sesion"]["id"]
     carpeta.mkdir(exist_ok=True)
-    for archivo in formulario.getlist("imagenes"):     # captura.jpg, mano_anotada.jpg, indice_original.png…
+    for archivo in formulario.getlist("imagenes"):     # captura.jpg, indice_original.png… (o derecha_captura.jpg…)
         nombre = Path(archivo.filename).name           # nunca confiar en rutas recibidas
         (carpeta / nombre).write_bytes(await archivo.read())
     (carpeta / "resultado.json").write_text(json.dumps(evento["datos"], ensure_ascii=False, indent=2))
@@ -147,28 +151,38 @@ def fin(sesion_id: str, estado: str, aprobada: str = "0"):
         return pagina(f"""<div class="c"><p>Estado: <b>{estado}</b>. Esperando el aviso del servicio…</p>
 <script>setTimeout(()=>location.reload(),1500)</script></div>""")
     datos = json.loads(archivo.read_text())
-    s, r = datos["sesion"], datos.get("resultado") or {}
+    s = datos["sesion"]
+    # Una mano llega en "resultado"; con mano="ambas", cada una en "resultados" (derecha / izquierda).
+    resultados = datos.get("resultados") or ({"": datos["resultado"]} if datos.get("resultado") else {})
     ruta = f"/archivos/{sesion_id}"
 
     def figura(nombre: str, titulo: str, completo: str) -> str:
         return (f'<figure data-titulo="{completo}"><img src="{ruta}/{nombre}" alt="{completo}" loading="lazy">'
                 f'<figcaption>{titulo}</figcaption></figure>')
 
-    nombres = {"captura": "Foto tomada", "mano_anotada": "Dedos detectados"}
-    fotos = "".join(figura(n, nombres.get(k, k), nombres.get(k, k)) for k, n in r.get("imagenes", {}).items())
-    dedos = ""
-    for d in r.get("dedos", []):
-        nombre = d["dedo"].replace("menique", "meñique").replace("indice", "índice").capitalize()
-        if d.get("estado") != "ok":
-            dedos += f'<div class="c dedo"><div class="dedo-cab"><b>{nombre}</b><small>{d["estado"]}</small></div></div>'
-            continue
-        q = d["calidad"]
-        tono = "ok" if q["nivel"] <= 2 else "medio" if q["nivel"] <= 3 else "mal"
-        dedos += (f'<div class="c dedo"><div class="dedo-cab"><b>{nombre} <small>· NIST {d["posicion_nist"]}</small></b>'
-                  f'<span><span class="insignia {tono}">{q["puntuacion"]} · {q["etiqueta"]}</span> '
-                  f'<small>{d["minucias_total"]} minucias</small></span></div><div class="etapas">'
-                  + "".join(figura(d["imagenes"][k], t, f"{nombre} · {t}") for k, t in ETAPAS if k in d.get("imagenes", {}))
-                  + "</div></div>")
+    def seccion_mano(r: dict) -> str:
+        titulo = f'Mano {r.get("mano", "")}'
+        nombres = {"captura": "Foto tomada", "mano_anotada": "Dedos detectados"}
+        fotos = "".join(figura(n, nombres.get(k, k), f"{titulo} · {nombres.get(k, k)}")
+                        for k, n in r.get("imagenes", {}).items())
+        dedos = ""
+        for d in r.get("dedos", []):
+            nombre = d["dedo"].replace("menique", "meñique").replace("indice", "índice").capitalize()
+            if d.get("estado") != "ok":
+                dedos += f'<div class="c dedo"><div class="dedo-cab"><b>{nombre}</b><small>{d["estado"]}</small></div></div>'
+                continue
+            q = d["calidad"]
+            tono = "ok" if q["nivel"] <= 2 else "medio" if q["nivel"] <= 3 else "mal"
+            dedos += (f'<div class="c dedo"><div class="dedo-cab"><b>{nombre} <small>· NIST {d["posicion_nist"]}</small></b>'
+                      f'<span><span class="insignia {tono}">{q["puntuacion"]} · {q["etiqueta"]}</span> '
+                      f'<small>{d["minucias_total"]} minucias</small></span></div><div class="etapas">'
+                      + "".join(figura(d["imagenes"][k], t, f"{titulo} · {nombre} · {t}")
+                                for k, t in ETAPAS if k in d.get("imagenes", {}))
+                      + "</div></div>")
+        g = r.get("calidad_global", {})
+        return (f'<div class="c"><h2>{titulo.capitalize()} · calidad {g.get("puntuacion", "—")} · '
+                f'{g.get("dedos_validos", 0)}/4 dedos</h2><div class="fotos">{fotos}</div></div>'
+                f'<div class="dedos">{dedos}</div>')
 
     if s.get("aprobada"):
         insignia = '<span class="insignia ok">Huellas aprobadas</span>'
@@ -176,13 +190,12 @@ def fin(sesion_id: str, estado: str, aprobada: str = "0"):
         insignia = '<span class="insignia medio">Calidad insuficiente</span>'
     else:
         insignia = f'<span class="insignia mal">{s["estado"].capitalize()}</span>'
-    g = r.get("calidad_global", {})
+    manos = " y ".join(r.get("mano", "—") for r in resultados.values()) or "—"
     resumen = "".join(f"<div><span>{k}</span><b>{v}</b></div>" for k, v in [
-        ("Calidad", g.get("puntuacion", "—")), ("Dedos válidos", f'{g.get("dedos_validos", 0)}/4'),
-        ("Mano", r.get("mano", "—")), ("Referencia", s["referencia_externa"] or "—")])
+        ("Calidad", s.get("mejor_calidad", "—")), ("Manos", manos),
+        ("Referencia", s["referencia_externa"] or "—")])
     return pagina(f"""<div class="c resumen">{insignia}<div class="datos">{resumen}</div></div>
-<div class="c"><h2>Captura</h2><div class="fotos">{fotos}</div></div>
-<div class="dedos">{dedos}</div>
+{"".join(seccion_mano(r) for r in resultados.values())}
 <div class="c"><p style="margin:0 0 6px">Guardado en <code>ejemplos/datos_proyecto/{sesion_id}/</code> · toca una imagen para ampliarla.</p>
 <details><summary>Webhook recibido</summary><pre>{json.dumps(s, ensure_ascii=False, indent=2)}</pre></details>
 <a href="/">Volver a empezar</a></div>""")

@@ -84,11 +84,16 @@ def token_de(sesion: dict) -> str:
     return sesion["url_captura"].rsplit("/", 1)[1]
 
 
-def enviar_intento(cliente, sesion, crestas=True, automatico=False):
-    ok, buf = cv2.imencode(".jpg", imagen_sintetica(crestas=crestas), [cv2.IMWRITE_JPEG_QUALITY, 95])
+def enviar_intento(cliente, sesion, crestas=True, automatico=False, izquierda=False):
+    """La mano sintética es la derecha; izquierda=True la espeja (imagen y puntos)."""
+    img, puntos = imagen_sintetica(crestas=crestas), landmarks_sinteticos()
+    if izquierda:
+        img = cv2.flip(img, 1)
+        puntos = [{**p, "x": 1 - p["x"]} for p in puntos]
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 95])
     return cliente.post(f"/api/v1/captura/{token_de(sesion)}/intentos",
                         files={"imagen": ("c.jpg", buf.tobytes(), "image/jpeg")},
-                        data={"landmarks": json.dumps(landmarks_sinteticos()), "automatico": str(automatico).lower()})
+                        data={"landmarks": json.dumps(puntos), "automatico": str(automatico).lower()})
 
 
 def test_flujo_completo_entrega_todo_y_no_guarda_nada(cliente, proyecto, receptor, tmp_path):
@@ -266,3 +271,64 @@ def test_puente_con_qr(cliente, proyecto):
     assert estado["estado"] == "completada" and estado["redireccion"].startswith("http://receptor.test/registro/paso-4")
     assert cliente.get(f"/api/v1/captura/{token}/qr.svg").status_code == 409
     assert cliente.get(f"/fin/{token}").status_code == 200
+
+
+# ---------------------------------------------------------------- ambas manos
+
+def test_ambas_manos_pide_la_contraria_y_entrega_las_dos(cliente, proyecto, receptor):
+    sesion = crear_sesion(cliente, proyecto, mano="ambas")
+    token = token_de(sesion)
+    assert cliente.get(f"/api/v1/captura/{token}").json()["mano_actual"] == "auto"
+
+    # Empieza con la izquierda: queda lista y ahora se pide la derecha, sin entregar todavía.
+    r = enviar_intento(cliente, sesion, izquierda=True).json()
+    assert r["intento_aprobado"] and r["mano_terminada"] == "izquierda"
+    assert r["sesion"]["estado"] == "pendiente" and r["sesion"]["mano_actual"] == "derecha"
+    assert r["sesion"]["manos_listas"] == [{"mano": "izquierda", "aprobada": True}]
+    assert receptor.recibidas == []
+
+    # La misma mano otra vez no se acepta.
+    r = enviar_intento(cliente, sesion, izquierda=True)
+    assert r.status_code == 422 and "derecha" in r.json()["detail"]
+
+    r = enviar_intento(cliente, sesion).json()
+    assert r["mano_terminada"] == "derecha" and r["sesion"]["estado"] == "completada"
+
+    # Una sola entrega con las dos manos y sus imágenes con prefijo.
+    assert len(receptor.recibidas) == 1
+    evento, archivos = partes(receptor.recibidas[0])
+    datos = evento["datos"]
+    assert datos["sesion"]["aprobada"] is True and "resultado" not in datos
+    assert set(datos["resultados"]) == {"izquierda", "derecha"}
+    assert datos["resultados"]["izquierda"]["mano"] == "izquierda"
+    assert datos["resultados"]["derecha"]["imagenes"]["captura"] == "derecha_captura.jpg"
+    assert datos["resultados"]["izquierda"]["dedos"][0]["imagenes"]["original"] == "izquierda_indice_original.png"
+    assert [m["mano"] for m in datos["sesion"]["manos"]] == ["izquierda", "derecha"]
+    assert len(archivos) == 2 * (2 + 4 * 5)
+
+    en_memoria = sesiones._sesiones[sesion["id"]]
+    assert all(m["resultado"] is None and m["captura"] is None for m in en_memoria.manos_listas)
+
+
+def test_ambas_manos_usar_la_mejor_avanza_a_la_otra(cliente, proyecto, receptor):
+    sesion = crear_sesion(cliente, proyecto, mano="ambas", calidad_minima=95)
+    token = token_de(sesion)
+    enviar_intento(cliente, sesion, crestas=False)
+    r = cliente.post(f"/api/v1/captura/{token}/finalizar").json()
+    assert r["estado"] == "pendiente" and r["mano_actual"] == "izquierda" and receptor.recibidas == []
+    # La segunda mano aún no tiene capturas.
+    assert cliente.post(f"/api/v1/captura/{token}/finalizar").status_code == 409
+    enviar_intento(cliente, sesion, crestas=False, izquierda=True)
+    r = cliente.post(f"/api/v1/captura/{token}/finalizar").json()
+    assert r["estado"] == "completada" and r["aprobada"] is False
+    assert set(partes(receptor.recibidas[0])[0]["datos"]["resultados"]) == {"derecha", "izquierda"}
+
+
+def test_ambas_manos_intentos_por_mano(cliente, proyecto, receptor):
+    sesion = crear_sesion(cliente, proyecto, mano="ambas", max_intentos=1)
+    r = enviar_intento(cliente, sesion, crestas=False).json()
+    # Se agotaron los intentos de la primera mano: pasa a la otra con su propio contador.
+    assert r["mano_terminada"] == "derecha" and r["sesion"]["estado"] == "pendiente"
+    assert r["sesion"]["intentos"] == 0 and r["sesion"]["manos_listas"][0]["aprobada"] is False
+    r = enviar_intento(cliente, sesion, izquierda=True).json()
+    assert r["sesion"]["estado"] == "completada" and r["sesion"]["aprobada"] is False
