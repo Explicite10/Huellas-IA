@@ -701,6 +701,7 @@ function bucle() {
     estado.ultimoTiempo = video.currentTime;
     const t0 = performance.now();
     const res = estado.landmarker.detectForVideo(video, ahora);
+    vigilarDetector(res, ahora);
     estado.ultimoResultado = res;
     const ev = evaluar(res, ahora);
     dibujar(ev);
@@ -715,7 +716,8 @@ function bucle() {
     const modoRes = $("selResolucion").value === "auto" ? ` (auto: ${rendimiento.motivo})` : "";
     $("telemetria").textContent = `${video.videoWidth}×${video.videoHeight}${modoRes} · ${estado.fps.toFixed(0)} fps · ` +
       `autofoco: ${estado.caps.pointsOfInterest !== undefined ? "dirigido a yemas" : (estado.caps.focusMode || ["no controlable"]).join("/")} · ` +
-      `linterna: ${estado.caps.torch ? "sí" : "no"} · zoom: ${estado.caps.zoom ? "sí" : "no"}`;
+      `linterna: ${estado.caps.torch ? "sí" : "no"} · zoom: ${estado.caps.zoom ? "sí" : "no"} · ` +
+      `detector: ${detector.delegado}${detector.motivo ? ` (${detector.motivo})` : ""}`;
   }
   requestAnimationFrame(bucle);
 }
@@ -741,25 +743,82 @@ async function descargarModelo(alAvanzar) {
   return datos;
 }
 
-async function cargarModelo(alEtapa = () => {}) {
-  alEtapa("descarga", 0);
-  const [fileset, modelo] = await Promise.all([
-    FilesetResolver.forVisionTasks("/static/vendor/wasm"),
-    descargarModelo((p) => alEtapa("descarga", p)),
-  ]);
-  alEtapa("prepara");
-  const opciones = (delegate) => ({
-    baseOptions: { modelAssetBuffer: modelo, delegate },
+// En algunos Android (p. ej. Samsung Galaxy S25 Ultra) el detector en GPU (WebGL) arranca sin error pero nunca
+// encuentra manos. Por eso, si en GPU no hay mano por un rato, se revisa el mismo cuadro con CPU; si CPU sí la ve,
+// se cambia a CPU y se recuerda en este equipo. ?detector=cpu|gpu en la URL lo fuerza (para soporte).
+const CLAVE_DETECTOR = "huellas.detector";
+const SIN_MANO_GPU_MS = 2500;   // tiempo sin mano en GPU antes de comparar con CPU
+const ENTRE_PRUEBAS_MS = 2000;  // pausa entre comparaciones
+const detector = { fileset: null, modelo: null, delegado: "", cpu: null, creandoCpu: false,
+  gpuConfirmado: false, sinManoDesde: 0, ultimaPrueba: 0, motivo: "" };
+
+function opcionesDetector(delegate) {
+  return {
+    baseOptions: { modelAssetBuffer: detector.modelo, delegate },
     runningMode: "VIDEO", numHands: 1,
     minHandDetectionConfidence: 0.5,
     // Valores bajos para no perder el seguimiento cuando la mano está muy cerca y la palma sale del cuadro.
     minHandPresenceConfidence: 0.3, minTrackingConfidence: 0.3,
-  });
+  };
+}
+
+function delegadoPreferido() {
+  const forzado = new URLSearchParams(location.search).get("detector")?.toUpperCase();
+  if (forzado === "CPU" || forzado === "GPU") return [forzado, "elegido en la URL"];
   try {
-    return await HandLandmarker.createFromOptions(fileset, opciones("GPU"));
-  } catch {
-    alEtapa("compatible"); // sin GPU: modo más lento pero funciona en todos los equipos
-    return HandLandmarker.createFromOptions(fileset, opciones("CPU"));
+    if (localStorage.getItem(CLAVE_DETECTOR) === "CPU") return ["CPU", "la GPU de este equipo no detectó manos antes"];
+  } catch { /* sin almacenamiento */ }
+  return ["GPU", ""];
+}
+
+async function cargarModelo(alEtapa = () => {}) {
+  alEtapa("descarga", 0);
+  [detector.fileset, detector.modelo] = await Promise.all([
+    FilesetResolver.forVisionTasks("/static/vendor/wasm"),
+    descargarModelo((p) => alEtapa("descarga", p)),
+  ]);
+  const [preferido, motivo] = delegadoPreferido();
+  alEtapa(preferido === "CPU" ? "compatible" : "prepara");
+  if (preferido === "GPU") {
+    try {
+      const gpu = await HandLandmarker.createFromOptions(detector.fileset, opcionesDetector("GPU"));
+      Object.assign(detector, { delegado: "GPU", motivo });
+      return gpu;
+    } catch {
+      alEtapa("compatible"); // sin GPU: modo más lento pero funciona en todos los equipos
+    }
+  }
+  const cpu = await HandLandmarker.createFromOptions(detector.fileset, opcionesDetector("CPU"));
+  Object.assign(detector, { delegado: "CPU", motivo: motivo || "el equipo no tiene GPU disponible" });
+  return cpu;
+}
+
+/** Con GPU y sin mano por un rato: revisa el cuadro con CPU y, si CPU sí ve la mano, se queda con CPU. */
+function vigilarDetector(res, ahora) {
+  if (detector.delegado !== "GPU" || detector.gpuConfirmado || estado.capturando) return;
+  if (res?.landmarks?.length) { detector.gpuConfirmado = true; return; } // la GPU funciona: no se vuelve a revisar
+  if (!detector.sinManoDesde) detector.sinManoDesde = ahora;
+  if (ahora - detector.sinManoDesde < SIN_MANO_GPU_MS || ahora - detector.ultimaPrueba < ENTRE_PRUEBAS_MS) return;
+  detector.ultimaPrueba = ahora;
+  if (!detector.cpu) {
+    if (!detector.creandoCpu) {
+      detector.creandoCpu = true;
+      HandLandmarker.createFromOptions(detector.fileset, opcionesDetector("CPU"))
+        .then((cpu) => { detector.cpu = cpu; })
+        .catch(() => { detector.gpuConfirmado = true; }) // sin CPU no hay alternativa
+        .finally(() => { detector.creandoCpu = false; });
+    }
+    return;
+  }
+  const prueba = detector.cpu.detectForVideo(video, ahora);
+  if (prueba?.landmarks?.length) {
+    estado.landmarker.close?.();
+    estado.landmarker = detector.cpu;
+    Object.assign(detector, { delegado: "CPU", motivo: "la GPU no detectaba la mano", cpu: null });
+    try { localStorage.setItem(CLAVE_DETECTOR, "CPU"); } catch { /* sin almacenamiento */ }
+    // El rendimiento cambia con CPU: se vuelve a medir la resolución automática.
+    Object.assign(rendimiento, { decidido: false, muestras: [], vistos: 0, inicio: 0 });
+    try { localStorage.removeItem(CLAVE_RES); } catch { /* sin almacenamiento */ }
   }
 }
 
@@ -1046,3 +1105,13 @@ function terminar() {
   requestAnimationFrame(bucle);
 })();
 $("cargaReintentar").onclick = () => location.reload();
+
+// Detector: "Automático" usa GPU y cambia solo a CPU si la GPU no ve la mano; "Compatible" fuerza CPU.
+try { $("selDetector").value = localStorage.getItem(CLAVE_DETECTOR) === "CPU" ? "CPU" : "auto"; } catch { /* sin almacenamiento */ }
+$("selDetector").onchange = () => {
+  try {
+    if ($("selDetector").value === "CPU") localStorage.setItem(CLAVE_DETECTOR, "CPU");
+    else localStorage.removeItem(CLAVE_DETECTOR);
+  } catch { /* sin almacenamiento */ }
+  location.reload();
+};

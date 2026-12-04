@@ -78,6 +78,12 @@
               <option value="izquierda">Izquierda</option>
             </select>
           </label>
+          <label>Detector
+            <select id="selDetector">
+              <option value="auto" selected>Automático</option>
+              <option value="CPU">Compatible (más lento)</option>
+            </select>
+          </label>
           <label class="check"><input type="checkbox" id="chkAuto" checked> Captura automática</label>
           <label class="check solo-demo"><input type="checkbox" id="chkReintentar" checked> Reintentar hasta lograr calidad</label>
           <label id="lblZoom" hidden>Zoom <input type="range" id="rngZoom"></label>
@@ -297,6 +303,6 @@
   </div>
 </div>
 
-<script type="module" src="/static/app.js?v=20"></script>
+<script type="module" src="/static/app.js?v=21"></script>
 </body>
 </html>
